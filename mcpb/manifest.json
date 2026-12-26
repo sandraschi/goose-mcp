@@ -21,6 +21,7 @@
     { "name": "goose_session_start", "description": "goose_session_start" },
     { "name": "goose_session_status", "description": "goose_session_status" },
     { "name": "goose_session_list", "description": "goose_session_list" },
+    { "name": "goose_saved_session_list", "description": "goose_saved_session_list" },
     { "name": "goose_recipe_run", "description": "goose_recipe_run" },
     { "name": "goose_providers_list", "description": "goose_providers_list" },
     { "name": "goose_extensions_list", "description": "goose_extensions_list" },

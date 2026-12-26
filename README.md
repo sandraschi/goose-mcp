@@ -34,8 +34,9 @@ If you don't have `just` installed:
 | `goose_version` | Check goose binary version |
 | `goose_session_start` | Start a session with a prompt |
 | `goose_session_status` | Poll session output |
-| `goose_session_list` | List recent sessions |
-| `goose_recipe_run` | Run a YAML recipe file |
+| `goose_session_list` | List runs started by this server |
+| `goose_saved_session_list` | List the sessions goose has saved (CLI and desktop) |
+| `goose_recipe_run` | Run a YAML recipe file, with optional `params` |
 | `goose_providers_list` | List configured providers |
 | `goose_extensions_list` | List active extensions |
 | `show_sessions_card` | Prefab UI: session list card |

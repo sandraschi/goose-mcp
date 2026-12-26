@@ -7,8 +7,9 @@ MCP server wrapping the goose CLI.
 - goose_version — check goose binary version and availability
 - goose_session_start — start a goose session with a text prompt
 - goose_session_status — get status and output of a session by id
-- goose_session_list — list recent sessions with status summary
-- goose_recipe_run — run a goose YAML recipe file by path
+- goose_session_list - list runs started by this server with status summary
+- goose_saved_session_list - list the sessions goose has saved (CLI and desktop)
+- goose_recipe_run - run a goose YAML recipe file by path, with optional params
 - goose_providers_list — list configured providers from goose config
 - goose_extensions_list — list active extensions from goose config
 - show_sessions_card — Prefab UI card: recent sessions

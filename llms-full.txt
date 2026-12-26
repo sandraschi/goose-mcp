@@ -19,7 +19,10 @@ goose_session_status(ctx, session_id: str) -> dict
 goose_session_list(ctx, limit: int = 20) -> dict
   Returns: {sessions: [...], count: int}
 
-goose_recipe_run(ctx, recipe_path: str) -> dict
+goose_saved_session_list(ctx, limit: int = 20) -> dict
+  Returns: {success: bool, sessions: [...], count: int, has_more: bool}
+
+goose_recipe_run(ctx, recipe_path: str, params: dict[str, str] | None = None) -> dict
   Returns: {id: str, status: str, recipe: str}
 
 goose_providers_list(ctx) -> dict
@@ -34,11 +37,15 @@ GET  /api/health           -> {status: "ok"}
 GET  /api/capabilities     -> feature flags
 GET  /api/version          -> goose version info
 GET  /api/sessions         -> session list (?limit=N)
+GET  /api/sessions/saved   -> sessions saved by goose (?limit=1..100)
 GET  /api/sessions/{id}    -> session detail
 POST /api/sessions/start   -> {prompt, provider?, model?} -> session
-POST /api/recipes/run      -> {recipe_path} -> session
+POST /api/recipes/run      -> {recipe_path, params?} -> session
 GET  /api/providers        -> provider list
 GET  /api/extensions       -> extension list
+GET  /api/logs             -> activity log (?limit, offset, level, kind, search)
+GET  /api/logs/export      -> activity log as a file (?format=json|csv)
+DELETE /api/logs           -> clear the activity log
 
 ## Session states
 
@@ -47,7 +54,8 @@ running | completed | failed
 ## goose config location
 
 ~/.config/goose/config.yaml (Linux/Mac)
-%USERPROFILE%\.config\goose\config.yaml (Windows)
+%APPDATA%\Block\goose\config\config.yaml (Windows)
+$GOOSE_PATH_ROOT/config/config.yaml if GOOSE_PATH_ROOT is set
 
 ## Environment variables
 

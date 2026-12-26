@@ -47,7 +47,7 @@ If you prefer not to use `just`:
    uv run python -m goose_mcp.server
 
    # HTTP mode (for web dashboard)
-   uv run uvicorn goose_mcp.server:app --port 10948
+   uv run python -m goose_mcp.api
    ```
 
 4. (optional) Start the frontend:
