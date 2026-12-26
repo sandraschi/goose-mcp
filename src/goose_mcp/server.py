@@ -5,10 +5,12 @@ FastMCP 3.2 MCP server - tools, prompts, resources, Prefab UI.
 from __future__ import annotations
 
 import logging
+from typing import Annotated
 
 from fastmcp import Context, FastMCP
 from fastmcp.server.lifespan import lifespan
 from prefab_ui.app import PrefabApp
+from pydantic import Field
 
 from goose_mcp._version import __version__
 from goose_mcp.config import get_settings
@@ -159,10 +161,41 @@ async def goose_session_list(ctx: Context, limit: int = 20) -> dict:
     }
 
 
+@mcp.tool(annotations={"readOnlyHint": True})
+async def goose_saved_session_list(
+    ctx: Context,
+    limit: Annotated[int, Field(description="Max sessions to return.", ge=1, le=100)] = 20,
+) -> dict:
+    """
+    List the sessions goose has saved, most recent first.
+
+    Rationale: goose_session_list only knows runs started by this server
+    process. This reads goose's own history, so it also covers sessions from
+    the CLI or desktop app and survives restarts. The ids are goose's own and
+    do not work with goose_session_status.
+
+    ## Return Format
+    {"success": bool, "message": str, "sessions": [{id, name, working_dir,
+    created_at, updated_at, message_count, provider_name}], "count": int,
+    "has_more": bool}. When has_more is true, call again with a higher limit.
+    On failure: {"success": false, "error": str}.
+
+    ## Examples
+    goose_saved_session_list()
+    goose_saved_session_list(limit=5)
+    """
+    try:
+        result = await _runner().list_saved_sessions(_bin(), limit)
+    except (OSError, RuntimeError) as exc:
+        return {"success": False, "error": str(exc)}
+    return {"success": True, "message": f"Found {result['count']} saved sessions.", **result}
+
+
 @mcp.tool()
 async def goose_recipe_run(
     ctx: Context,
     recipe_path: str,
+    params: dict[str, str] | None = None,
 ) -> dict:
     """
     Run a goose recipe YAML file.
@@ -171,6 +204,8 @@ async def goose_recipe_run(
 
     Args:
         recipe_path: Absolute path to the recipe .yaml file.
+        params: Optional values for the parameters the recipe declares,
+            e.g. {"branch": "main"}.
 
     Returns: dict with session id and status.
     """
@@ -181,7 +216,9 @@ async def goose_recipe_run(
     runner = _runner()
     b = _bin()
     await ctx.info(f"Running recipe: {recipe_path}")
-    rec = await runner.run_recipe(goose_bin=b, data_dir=cfg.data_dir, recipe_path=recipe_path)
+    rec = await runner.run_recipe(
+        goose_bin=b, data_dir=cfg.data_dir, recipe_path=recipe_path, params=params
+    )
     return {"id": rec.id, "status": rec.status, "recipe": recipe_path}
 
 

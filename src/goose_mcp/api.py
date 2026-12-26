@@ -5,6 +5,8 @@ No FastAPI, no Pydantic - plain dicts, dataclasses, lifespan pattern.
 
 from __future__ import annotations
 
+import csv
+import io
 import logging
 import os
 import time
@@ -14,8 +16,9 @@ from uuid import uuid4
 
 import uvicorn
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.staticfiles import StaticFiles
 
@@ -104,15 +107,31 @@ class ActivityLog:
 activity_log = ActivityLog()
 
 
+class ActivityLogHandler(logging.Handler):
+    """Feeds goose_mcp log records into the activity log shown on the Logs page."""
+
+    def emit(self, record):
+        kind = "session" if record.name == goose_runner.__name__ else "server"
+        activity_log.add(record.levelname, kind, record.getMessage())
+
+
 # ── Lifespan ───────────────────────────────────────────────────────────────────
 
 
 @asynccontextmanager
 async def lifespan(app):
     os.makedirs(cfg.data_dir, exist_ok=True)
+    package_log = logging.getLogger("goose_mcp")
+    package_log.setLevel(getattr(logging, cfg.log_level.upper(), logging.INFO))
+    handler = ActivityLogHandler()
+    package_log.addHandler(handler)
     log.info("goose-mcp API starting on :%s", cfg.backend_port)
-    yield
+    # Mounted apps do not get their own lifespan run; without it every /mcp
+    # request fails with 500 (fleet BUG-038).
+    async with _mcp_asgi.router.lifespan_context(_mcp_asgi):
+        yield
     log.info("goose-mcp API shutting down")
+    package_log.removeHandler(handler)
 
 
 # ── Route handlers ─────────────────────────────────────────────────────────────
@@ -155,6 +174,20 @@ async def sessions_list(request: Request) -> JSONResponse:
             "count": len(sessions),
         }
     )
+
+
+async def saved_sessions_list(request: Request) -> JSONResponse:
+    """Sessions stored by goose itself, including ones not started here."""
+    raw_limit = request.query_params.get("limit", "20")
+    if not raw_limit.isdecimal() or not 1 <= int(raw_limit) <= 100:
+        return JSONResponse({"error": "limit must be between 1 and 100"}, status_code=400)
+    goose_bin = goose_runner.find_goose_bin(cfg.goose_bin)
+    if not goose_bin:
+        return JSONResponse({"error": "goose binary not found"}, status_code=503)
+    try:
+        return JSONResponse(await goose_runner.list_saved_sessions(goose_bin, int(raw_limit)))
+    except (OSError, RuntimeError) as exc:
+        return JSONResponse({"error": str(exc)}, status_code=502)
 
 
 async def session_get(request: Request) -> JSONResponse:
@@ -204,13 +237,18 @@ async def recipe_run(request: Request) -> JSONResponse:
         return JSONResponse({"error": "recipe_path is required"}, status_code=400)
     if not os.path.isfile(recipe_path):
         return JSONResponse({"error": f"Recipe not found: {recipe_path}"}, status_code=404)
+    params = data.get("params") or {}
+    if not isinstance(params, dict) or not all(isinstance(v, str) for v in params.values()):
+        return JSONResponse(
+            {"error": "params must be an object with string values"}, status_code=400
+        )
 
     goose_bin = goose_runner.find_goose_bin(cfg.goose_bin)
     if not goose_bin:
         return JSONResponse({"error": "goose binary not found"}, status_code=503)
 
     rec = await goose_runner.run_recipe(
-        goose_bin=goose_bin, data_dir=cfg.data_dir, recipe_path=recipe_path
+        goose_bin=goose_bin, data_dir=cfg.data_dir, recipe_path=recipe_path, params=params
     )
     return JSONResponse({"id": rec.id, "status": rec.status, "recipe": recipe_path})
 
@@ -246,6 +284,27 @@ async def api_log_stats(request: Request) -> JSONResponse:
     return JSONResponse(activity_log.stats())
 
 
+async def api_log_export(request: Request) -> Response:
+    q = request.query_params
+    fmt = q.get("format", "json")
+    if fmt not in ("json", "csv"):
+        return JSONResponse({"error": "format must be json or csv"}, status_code=400)
+    entries = activity_log.query(
+        limit=activity_log.max_entries,
+        level=q.get("level"),
+        kind=q.get("kind"),
+        search=q.get("search"),
+    )["entries"]
+    if fmt == "json":
+        return JSONResponse(entries)
+    out = io.StringIO()
+    fields = ["id", "timestamp", "level", "kind", "detail"]
+    writer = csv.DictWriter(out, fields, extrasaction="ignore")
+    writer.writeheader()
+    writer.writerows(entries)
+    return Response(out.getvalue(), media_type="text/csv")
+
+
 async def api_log_clear(request: Request) -> JSONResponse:
     activity_log.clear()
     return JSONResponse({"success": True})
@@ -265,11 +324,14 @@ routes = [
     Route("/api/version", version),
     Route("/api/sessions", sessions_list, methods=["GET"]),
     Route("/api/sessions/start", session_start, methods=["POST"]),
+    Route("/api/sessions/saved", saved_sessions_list, methods=["GET"]),
     Route("/api/sessions/{session_id}", session_get, methods=["GET"]),
     Route("/api/recipes/run", recipe_run, methods=["POST"]),
     Route("/api/providers", providers_list, methods=["GET"]),
     Route("/api/extensions", extensions_list, methods=["GET"]),
     Route("/api/logs", api_log_query, methods=["GET"]),
+    Route("/api/logs", api_log_clear, methods=["DELETE"]),
+    Route("/api/logs/export", api_log_export, methods=["GET"]),
     Route("/api/logs/stats", api_log_stats, methods=["GET"]),
     Route("/api/logs/clear", api_log_clear, methods=["POST"]),
 ]
@@ -279,7 +341,24 @@ from goose_mcp.server import mcp as _mcp_server
 
 _mcp_asgi = _mcp_server.http_app(path="/")
 
-app = Starlette(routes=routes, lifespan=lifespan)
+
+class McpPathAlias:
+    """Serve /mcp as well as /mcp/ (fleet BUG-083).
+
+    Mount("/mcp") does not match the bare path, which would then fall through
+    to the webapp mounted at "/" and answer 405.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"] == "/mcp":
+            scope = {**scope, "path": "/mcp/", "raw_path": b"/mcp/"}
+        await self.app(scope, receive, send)
+
+
+app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(McpPathAlias)])
 app.mount("/mcp", app=_mcp_asgi)
 
 # Serve built frontend if dist/ exists

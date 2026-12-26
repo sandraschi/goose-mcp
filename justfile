@@ -36,7 +36,7 @@ check:
 
 # Lint
 lint:
-    & "{{UV}}" run ruff check src/
+    & "{{UV}}" run ruff check src/ tests/
 
 # Format
 fmt:
@@ -47,6 +47,10 @@ typecheck:
     & "{{UV}}" run ty check src/ --ignore-errors
 
 # --- Testing ---
+
+# Run Python tests
+test:
+    & "{{UV}}" run --extra test pytest -q
 
 # Run e2e Playwright tests
 e2e:

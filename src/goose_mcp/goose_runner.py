@@ -5,12 +5,15 @@ goose CLI wrapper - subprocess management, binary detection, session tracking.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import shutil
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+
+import yaml
 
 log = logging.getLogger(__name__)
 
@@ -80,49 +83,108 @@ async def goose_version(goose_bin: str) -> dict:
 
 
 async def list_providers(goose_bin: str) -> list[dict]:
-    """Run `goose configure --list-providers` or parse config file."""
-    # goose doesn't have a --list-providers flag yet; read config file instead
-    config_path = _goose_config_path()
-    providers = []
-    if config_path and os.path.isfile(config_path):
-        try:
-            import re
+    """Return the active provider first, then the other enabled ones, from goose config.
 
-            with open(config_path, encoding="utf-8") as f:
-                raw = f.read()
-            # YAML-ish parse: look for provider: lines
-            for m in re.finditer(r"provider:\s*(\S+)", raw):
-                providers.append({"name": m.group(1)})
-            if not providers:
-                providers.append(
-                    {
-                        "name": "unknown",
-                        "config_path": config_path,
-                        "note": "config found but no provider lines parsed",
-                    }
-                )
-        except Exception as exc:
-            providers.append({"error": str(exc)})
-    else:
-        providers.append({"note": "no config file found", "searched": config_path or "unknown"})
+    Same precedence as goose: environment, `active_provider` + `providers` map,
+    then the legacy top-level GOOSE_PROVIDER / GOOSE_MODEL keys.
+    """
+    config_path = _goose_config_path()
+    if not os.path.isfile(config_path):
+        return [{"note": "no config file found", "searched": config_path}]
+    try:
+        config = _load_goose_config(config_path)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        return [{"error": str(exc)}]
+
+    entries = {k: v for k, v in _mapping(config, "providers").items() if isinstance(v, dict)}
+    active = (
+        os.getenv("GOOSE_PROVIDER") or config.get("active_provider") or config.get("GOOSE_PROVIDER")
+    )
+    providers = []
+    if active:
+        model = (
+            os.getenv("GOOSE_MODEL")
+            or entries.get(active, {}).get("model")
+            or config.get("GOOSE_MODEL")
+        )
+        providers.append(
+            {"name": active, "model": model, "active": True, "config_path": config_path}
+        )
+    for name, entry in entries.items():
+        if name != active and entry.get("enabled"):
+            providers.append(
+                {
+                    "name": name,
+                    "model": entry.get("model"),
+                    "active": False,
+                    "config_path": config_path,
+                }
+            )
     return providers
 
 
 async def list_extensions(goose_bin: str) -> list[dict]:
-    """Return known extensions from goose config."""
+    """Return the enabled extensions from goose config."""
     config_path = _goose_config_path()
-    extensions = []
-    if config_path and os.path.isfile(config_path):
-        try:
-            import re
+    if not os.path.isfile(config_path):
+        return []
+    try:
+        config = _load_goose_config(config_path)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        return [{"error": str(exc)}]
+    return [
+        {"name": entry.get("name") or key, "type": entry.get("type")}
+        for key, entry in _mapping(config, "extensions").items()
+        if isinstance(entry, dict) and entry.get("enabled")
+    ]
 
-            with open(config_path, encoding="utf-8") as f:
-                raw = f.read()
-            for m in re.finditer(r"name:\s*(\S+)", raw):
-                extensions.append({"name": m.group(1)})
-        except Exception as exc:
-            extensions.append({"error": str(exc)})
-    return extensions
+
+# `goose session list` returns whole session records, including system prompts
+# and extension state. Only these fields are passed on.
+_SAVED_SESSION_FIELDS = (
+    "id",
+    "name",
+    "working_dir",
+    "created_at",
+    "updated_at",
+    "message_count",
+    "provider_name",
+)
+
+
+async def list_saved_sessions(goose_bin: str, limit: int = 20) -> dict:
+    """List the sessions goose itself has stored, most recent first.
+
+    Raises RuntimeError if the goose CLI fails, times out or returns non-JSON.
+    """
+    proc = await asyncio.create_subprocess_exec(
+        goose_bin,
+        "session",
+        "list",
+        "--format",
+        "json",
+        "--limit",
+        str(limit + 1),  # one extra row tells us whether more exist
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
+    except TimeoutError:
+        proc.kill()
+        await proc.wait()
+        raise RuntimeError("goose session list timed out after 30 s") from None
+    if proc.returncode != 0:
+        detail = stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"goose session list failed (exit {proc.returncode}): {detail}")
+    try:
+        rows = json.loads(stdout)
+    except ValueError as exc:
+        raise RuntimeError(f"goose session list returned invalid JSON: {exc}") from exc
+
+    sessions = [{k: row[k] for k in _SAVED_SESSION_FIELDS if k in row} for row in rows[:limit]]
+    return {"sessions": sessions, "count": len(sessions), "has_more": len(rows) > limit}
 
 
 async def start_session(
@@ -132,6 +194,7 @@ async def start_session(
     provider: str | None = None,
     model: str | None = None,
     recipe_path: str | None = None,
+    params: dict[str, str] | None = None,
 ) -> SessionRecord:
     """Spawn `goose run` with the given prompt or recipe."""
     session_id = str(uuid.uuid4())[:8]
@@ -144,6 +207,8 @@ async def start_session(
         args += ["--model", model]
     if recipe_path:
         args += ["--recipe", recipe_path]
+        for key, value in (params or {}).items():
+            args += ["--params", f"{key}={value}"]
     else:
         args += ["--text", prompt]
 
@@ -216,7 +281,7 @@ def list_sessions(limit: int = 20) -> list[SessionRecord]:
 
 
 async def run_recipe(
-    goose_bin: str, data_dir: str, recipe_path: str, params: dict | None = None
+    goose_bin: str, data_dir: str, recipe_path: str, params: dict[str, str] | None = None
 ) -> SessionRecord:
     """Run a goose recipe YAML by path."""
     return await start_session(
@@ -224,18 +289,30 @@ async def run_recipe(
         data_dir=data_dir,
         prompt=f"recipe:{recipe_path}",
         recipe_path=recipe_path,
+        params=params,
     )
 
 
-def _goose_config_path() -> str | None:
-    """Return path to goose config file."""
-    # goose stores config in ~/.config/goose/config.yaml
+def _goose_config_path() -> str:
+    """Return where goose keeps config.yaml (crates/goose/src/config/paths.rs upstream)."""
+    if root := os.getenv("GOOSE_PATH_ROOT"):
+        return os.path.join(root, "config", "config.yaml")
     home = os.path.expanduser("~")
-    candidates = [
-        os.path.join(home, ".config", "goose", "config.yaml"),
-        os.path.join(home, "AppData", "Roaming", "goose", "config.yaml"),
-    ]
-    for c in candidates:
-        if os.path.isfile(c):
-            return c
-    return candidates[0]  # return primary candidate even if not yet created
+    if os.name == "nt":
+        appdata = os.getenv("APPDATA") or os.path.join(home, "AppData", "Roaming")
+        return os.path.join(appdata, "Block", "goose", "config", "config.yaml")
+    base = os.getenv("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+    return os.path.join(base, "goose", "config.yaml")
+
+
+def _load_goose_config(path: str) -> dict:
+    with open(path, encoding="utf-8") as f:
+        config = yaml.safe_load(f) or {}
+    if not isinstance(config, dict):
+        raise ValueError(f"{path} is not a YAML mapping")
+    return config
+
+
+def _mapping(config: dict, key: str) -> dict:
+    value = config.get(key)
+    return value if isinstance(value, dict) else {}

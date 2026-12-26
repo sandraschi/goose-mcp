@@ -16,6 +16,7 @@ dependencies = [
     "httpx>=0.28.0",
     "aiofiles>=24.1.0",
     "python-dotenv>=1.0.1",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
@@ -38,6 +39,7 @@ ignore = ["S104", "S310", "S311", "S314", "S608", "S108", "S603", "S301", "S103"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
 [dependency-groups]
