@@ -8,7 +8,15 @@ const qc = new QueryClient()
 function Inner() {
   const queryClient = useQueryClient()
   const [recipePath, setRecipePath] = useState('')
+  const [paramText, setParamText] = useState('')
   const [result, setResult] = useState<any>(null)
+
+  const paramLines = paramText.split('\n').filter(l => l.trim())
+  const badLine = paramLines.find(l => l.indexOf('=') < 1)
+  // Split on the first "=" only: values may contain "=" themselves.
+  const params = Object.fromEntries(
+    paramLines.map(l => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1)]),
+  )
 
   const run = useMutation({
     mutationFn: (body: object) =>
@@ -38,9 +46,19 @@ function Inner() {
           placeholder="D:\Dev\recipes\my-task.yaml"
           className="w-full bg-zinc-950 border border-zinc-700 rounded-md px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-amber-500 font-mono"
         />
+        <label htmlFor="recipe-params" className="block text-sm text-zinc-400">Parameters (optional, one key=value per line)</label>
+        <textarea
+          id="recipe-params"
+          value={paramText}
+          onChange={e => setParamText(e.target.value)}
+          placeholder="branch=main"
+          rows={3}
+          className="w-full bg-zinc-950 border border-zinc-700 rounded-md px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-amber-500 font-mono"
+        />
+        {badLine && <p className="text-xs text-red-400">Not a key=value line: {badLine}</p>}
         <button
-          onClick={() => run.mutate({ recipe_path: recipePath })}
-          disabled={!recipePath.trim() || run.isPending}
+          onClick={() => run.mutate({ recipe_path: recipePath, params })}
+          disabled={!recipePath.trim() || !!badLine || run.isPending}
           className="flex items-center gap-2 px-4 py-1.5 bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-zinc-950 text-sm font-medium rounded-md transition-colors"
         >
           <Play size={14} /> {run.isPending ? 'Starting...' : 'Run Recipe'}

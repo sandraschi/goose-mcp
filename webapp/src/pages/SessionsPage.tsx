@@ -32,6 +32,11 @@ function Inner() {
     refetchInterval: selected?.status === 'running' ? 2_000 : false,
   })
 
+  const saved = useQuery({
+    queryKey: ['saved-sessions'],
+    queryFn: () => fetch(API_BASE + '/api/sessions/saved?limit=20').then(r => r.json()),
+  })
+
   const start = useMutation({
     mutationFn: (body: object) =>
       fetch(API_BASE + '/api/sessions/start', {
@@ -54,7 +59,7 @@ function Inner() {
           <h1 className="text-xl font-semibold">Sessions</h1>
           <p className="text-sm text-zinc-500 mt-0.5">Start goose tasks and inspect output</p>
         </div>
-        <button onClick={() => refetch()} className="text-zinc-500 hover:text-zinc-300 transition-colors">
+        <button onClick={() => { refetch(); saved.refetch() }} className="text-zinc-500 hover:text-zinc-300 transition-colors">
           <RefreshCw size={16} />
         </button>
       </div>
@@ -139,6 +144,23 @@ function Inner() {
             )}
           </div>
         )}
+      </div>
+
+      {/* Sessions stored by goose itself */}
+      <h2 className="text-sm font-medium text-zinc-300 mt-8 mb-2">Saved by goose</h2>
+      <div className="space-y-1.5">
+        {saved.isLoading && <p className="text-sm text-zinc-600">Loading...</p>}
+        {saved.data?.error && <p className="text-sm text-red-400">{saved.data.error}</p>}
+        {saved.data?.count === 0 && <p className="text-sm text-zinc-600">No saved sessions.</p>}
+        {saved.data?.sessions?.map((s: any) => (
+          <div key={s.id} className="flex items-center gap-3 px-3 py-2.5 rounded-lg border border-zinc-800 bg-zinc-900">
+            <span className="text-xs font-mono text-zinc-600">{s.id}</span>
+            <span className="text-sm text-zinc-300 truncate flex-1">{s.name}</span>
+            <span className="text-xs text-zinc-500 shrink-0">{s.message_count} messages</span>
+            <span className="text-xs text-zinc-600 shrink-0">{s.updated_at?.slice(0, 16).replace('T', ' ')}</span>
+          </div>
+        ))}
+        {saved.data?.has_more && <p className="text-xs text-zinc-600">Showing the {saved.data.count} most recent.</p>}
       </div>
     </motion.div>
   )

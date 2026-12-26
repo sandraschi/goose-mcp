@@ -48,6 +48,8 @@ function Inner() {
               <div className="flex items-center gap-3">
                 <Cpu size={14} className="text-amber-400 shrink-0" />
                 <span className="text-sm text-zinc-200 font-medium">{p.name}</span>
+                {p.model && <span className="text-xs text-zinc-400 font-mono">{p.model}</span>}
+                {p.active && <span className="text-xs text-green-400">active</span>}
                 {p.config_path && (
                   <span className="text-xs text-zinc-600 font-mono ml-auto">{p.config_path}</span>
                 )}
@@ -59,7 +61,8 @@ function Inner() {
 
       <div className="mt-6 bg-zinc-900 border border-zinc-800 rounded-lg p-4">
         <p className="text-xs text-zinc-500">
-          Provider config is read from <code className="font-mono text-amber-400">~/.config/goose/config.yaml</code>.
+          Provider config is read from <code className="font-mono text-amber-400">%APPDATA%\Block\goose\config\config.yaml</code> on
+          Windows and <code className="font-mono text-amber-400">~/.config/goose/config.yaml</code> elsewhere.
           For Ollama: set provider to <code className="font-mono text-zinc-300">ollama</code> and model to
           e.g. <code className="font-mono text-zinc-300">qwen3.5:27b</code> (free, local).
           For OpenRouter: use an API key and model like <code className="font-mono text-zinc-300">deepseek/deepseek-v4</code>.

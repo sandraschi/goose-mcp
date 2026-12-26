@@ -1,1 +1,2 @@
-export const API_BASE = "http://127.0.0.1:10949";
+// Same origin: Vite proxies /api in dev, and the backend serves the built app.
+export const API_BASE = "";

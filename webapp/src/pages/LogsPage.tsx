@@ -3,7 +3,7 @@ import { API_BASE } from "../lib/api";
 
 type LogEntry = { id: string; timestamp: string; level: string; kind: string; detail: string; meta: Record<string, any> };
 const LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR"];
-const KINDS = ["", "tool_call", "server", "export"];
+const KINDS = ["", "session", "server"];
 const LEVEL_COLORS: Record<string, string> = { ERROR: "text-red-400 bg-red-950/40", WARNING: "text-yellow-400 bg-yellow-950/40", INFO: "text-blue-300 bg-blue-950/30", DEBUG: "text-slate-500 bg-slate-900/30" };
 
 export default function LogsPage() {
@@ -21,41 +21,32 @@ export default function LogsPage() {
   const endRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [userScrolled, setUserScrolled] = useState(false);
-  const afterIdRef = useRef<string | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>();
 
-  const fetchLogs = useCallback(async (opts: { tail?: boolean; after_id?: string } = {}) => {
+  const fetchLogs = useCallback(async () => {
     setLoading(true);
     const params = new URLSearchParams();
     params.set("limit", String(limit));
-    params.set("offset", String(offset));
+    params.set("offset", String(tail ? 0 : offset));
     params.set("sort", sort);
     if (level) params.set("level", level);
     if (kind) params.set("kind", kind);
     if (search) params.set("search", search);
-    if (opts.after_id) params.set("after_id", opts.after_id);
     try {
       const r = await fetch(API_BASE + `/api/logs?${params}`);
       const d = await r.json();
-      if (opts.tail && opts.after_id) {
-        setEntries((prev) => [...prev, ...d.entries].slice(-200));
-      } else {
-        setEntries(d.entries);
-      }
+      // Tail shows the newest page with the latest entry at the bottom.
+      setEntries(tail ? [...d.entries].reverse() : d.entries);
       setTotal(d.total);
-      if (d.entries.length > 0) afterIdRef.current = d.entries[d.entries.length - 1].id;
     } catch (e) { console.error("Log fetch failed", e); }
     finally { setLoading(false); }
-  }, [limit, offset, level, kind, search, sort]);
+  }, [limit, offset, level, kind, search, sort, tail]);
 
   useEffect(() => { fetchLogs(); }, [fetchLogs]);
 
   useEffect(() => {
     if (!tail) return;
-    const iv = setInterval(() => {
-      if (afterIdRef.current) fetchLogs({ tail: true, after_id: afterIdRef.current });
-      else fetchLogs({ tail: true });
-    }, 2000);
+    const iv = setInterval(fetchLogs, 2000);
     return () => clearInterval(iv);
   }, [tail, fetchLogs]);
 
