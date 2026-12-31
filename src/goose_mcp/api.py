@@ -24,6 +24,7 @@ from starlette.staticfiles import StaticFiles
 
 from goose_mcp import goose_runner
 from goose_mcp.config import get_settings
+from goose_mcp.origin_guard import OriginGuard
 
 log = logging.getLogger(__name__)
 cfg = get_settings()
@@ -358,7 +359,26 @@ class McpPathAlias:
         await self.app(scope, receive, send)
 
 
-app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(McpPathAlias)])
+# localhost, the Tauri shell, and the LAN and Tailscale addresses the fleet uses
+ALLOWED_ORIGIN_REGEX = (
+    r"https?://(?:[a-zA-Z0-9-]+\.ts\.net|.*?\.tail-[a-f0-9]+\.ts\.net|"
+    r"tauri\.localhost|localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|"
+    r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|100\.\d{1,3}\.\d{1,3}\.\d{1,3})"
+    r"(?::\d+)?$|^tauri://localhost$"
+)
+
+app = Starlette(
+    routes=routes,
+    lifespan=lifespan,
+    middleware=[
+        Middleware(
+            OriginGuard,
+            allow_origins=["http://goliath:10949"],
+            allow_origin_regex=ALLOWED_ORIGIN_REGEX,
+        ),
+        Middleware(McpPathAlias),
+    ],
+)
 app.mount("/mcp", app=_mcp_asgi)
 
 # Serve built frontend if dist/ exists
